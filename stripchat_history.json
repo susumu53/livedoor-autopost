@@ -1,5 +1,5 @@
 {
-  "current_vol": 19,
+  "current_vol": 20,
   "posted_usernames": [
     "MIZUKI88888",
     "momo-anqi",
@@ -180,7 +180,13 @@
     "WithYou_Korean",
     "saki_yyy",
     "bingbing6699",
-    "crazy_korean"
+    "crazy_korean",
+    "NANA_7",
+    "Angela-AMY",
+    "gumi_0418",
+    "-minami-",
+    "huihui_520",
+    "joababa312"
   ],
   "skipped_usernames": {
     "LinaFlowerss": "韓国語・韓国籍の根拠不足 (langs=['en', 'de', 'fr'])",
@@ -722,6 +728,23 @@
         "crazy_korean"
       ],
       "posted_at": "2026-12-02T07:41:29"
+    },
+    {
+      "mode": "asian",
+      "division": "asian",
+      "vol": 19,
+      "title": "【アジア美女図鑑 Vol.19】世界のライブ配信で話題の日・中・韓美女6選まとめ｜プロフィール＆アーカイブ徹底照合",
+      "url": "https://bijozukan.doorblog.jp/archives/18228832.html",
+      "count": 6,
+      "usernames": [
+        "NANA_7",
+        "Angela-AMY",
+        "gumi_0418",
+        "-minami-",
+        "huihui_520",
+        "joababa312"
+      ],
+      "posted_at": "2026-12-03T12:25:03"
     }
   ],
   "current_top_vol": 13,
