@@ -1,5 +1,5 @@
 {
-  "current_vol": 27,
+  "current_vol": 28,
   "posted_usernames": [
     "MIZUKI88888",
     "momo-anqi",
@@ -228,7 +228,13 @@
     "akira_korean_sun",
     "hangry_potato",
     "xianyu-ss",
-    "Asian_Korean20"
+    "Asian_Korean20",
+    "mami4589",
+    "KKMM168",
+    "oj-800827",
+    "neinei_bao",
+    "ema_ch2525",
+    "ACAC-BB"
   ],
   "skipped_usernames": {
     "LinaFlowerss": "韓国語・韓国籍の根拠不足 (langs=['en', 'de', 'fr'])",
@@ -266,7 +272,8 @@
     "PregnantKorean": "有効な公開画像が取得・アップロードできませんでした",
     "PrettykoreanaXXX": "ユーザー名に安全フィルタ該当語句を含むため除外",
     "misskorean": "韓国語・韓国籍の根拠不足 (langs=['en', 'ja', 'ru'])",
-    "cutie_littlekoreana": "有効な公開画像が取得・アップロードできませんでした"
+    "cutie_littlekoreana": "有効な公開画像が取得・アップロードできませんでした",
+    "ups_korean": "アジア圏パフォーマーではない (country=, hair=)"
   },
   "posted_articles": [
     {
@@ -912,6 +919,23 @@
         "Asian_Korean20"
       ],
       "posted_at": "2026-12-13T01:56:22"
+    },
+    {
+      "mode": "asian",
+      "division": "asian",
+      "vol": 27,
+      "title": "【アジア美女図鑑 Vol.27】世界のライブ配信で話題の日・中・韓美女6選まとめ｜プロフィール＆アーカイブ徹底照合",
+      "url": "https://bijozukan.doorblog.jp/archives/18389795.html",
+      "count": 6,
+      "usernames": [
+        "mami4589",
+        "KKMM168",
+        "oj-800827",
+        "neinei_bao",
+        "ema_ch2525",
+        "ACAC-BB"
+      ],
+      "posted_at": "2026-12-14T01:40:22"
     }
   ],
   "current_top_vol": 13,
