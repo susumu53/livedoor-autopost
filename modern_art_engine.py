@@ -11,6 +11,15 @@ from dotenv import load_dotenv
 from dmm_client import DMMClient
 from curation_engine import sanitize_text
 from monetize_helper import build_monetize_section, get_amazon_url
+from gemini_helper import (
+    call_gemini_rest,
+    clean_prose_to_html,
+    extract_json_dict,
+    load_json_safe,
+    plain_text_len,
+    save_json_atomic,
+    truncate_utf8_bytes,
+)
 
 load_dotenv()
 
@@ -179,16 +188,93 @@ LEGEND_ACTRESSES = [
     }
 ]
 
-HISTORY_FILE = "modern_art_history.json"
+HISTORY_FILE = os.path.join(os.path.dirname(__file__), "modern_art_history.json")
+DRAFT_FILE = os.path.join(os.path.dirname(__file__), "modern_art_draft.json")
+
+MODERN_ART_PARTS = [
+    {
+        "key": "part1_art_pop",
+        "label": "導入・第1章（現代アート）・第2章（ゼロ年代ポップカルチャー）",
+        "min_total_chars": 1500,
+        "field_mins": {
+            "catchphrase": 10,
+            "intro": 300,
+            "contemporary_art": 450,
+            "pop_culture_2000s": 450,
+        },
+        "instruction": """以下のJSONキーのみを含む厳密なJSONオブジェクトを返してください：
+{
+  "catchphrase": "記事全体の刺激的で芸術的なキャッチコピー（25〜45文字）",
+  "intro": "導入部。なぜ本作・本女優が現代アートとして批評されるべきなのか、時代の空気とともに語る濃密な文章（400〜600文字、適宜改行\\n\\nで段落分け）",
+  "contemporary_art": "【第1章：現代アートとしての脱構築】マルセル・デュシャンのレディメイド、アンディ・ウォーホルのポップアート、身体パフォーマンス、カメラのまなざし、虚構と実存の境界線についての鋭く濃密な美術批評（650〜900文字、\\n\\nで段落分け）",
+  "pop_culture_2000s": "【第2章：ゼロ年代ポップカルチャーと青春の亡霊】ガラケー・着メロ・写メール・ギャル全盛期・渋谷/秋葉原・デフレ日本の閉塞感・深夜番組の記憶と、現在40〜50代の青春文化との対比（現代女優ならSNS時代との対比）（650〜900文字、\\n\\nで段落分け）"
+}""",
+    },
+    {
+        "key": "part2_complex",
+        "label": "第3章（男のコンプレックス）・第4章（自国日本のコンプレックス）",
+        "min_total_chars": 1100,
+        "field_mins": {
+            "personal_complex": 450,
+            "national_complex": 450,
+        },
+        "instruction": """以下のJSONキーのみを含む厳密なJSONオブジェクトを返してください：
+{
+  "personal_complex": "【第3章：男のコンプレックスと童貞性の深淵】男性のリアルな劣等感、モテないトラウマ、身体や容姿への不安、性欲と承認欲求、フェティシズムの深淵を本作がどう救済（あるいは解体）したかを濃密に論じる（650〜900文字、\\n\\nで段落分け）",
+  "national_complex": "【第4章：自国日本のガラパゴス的倒錯】日本社会の同調圧力、『失われた30年』の空気、欧米への劣等感、建前社会と異常進化を遂げたエロス文化のダブルスタンダードを鋭く解体する批評（650〜900文字、\\n\\nで段落分け）"
+}""",
+    },
+    {
+        "key": "part3_verdict",
+        "label": "第5章（下ネタのリアル）・歴代売上分析・5項目スコア・総括",
+        "min_total_chars": 1100,
+        "field_mins": {
+            "shimoneta_real": 450,
+            "sales_ranking_analysis": 350,
+            "curator_verdict": 250,
+        },
+        "required_score_keys": ["artistic", "nostalgia", "complex", "practical", "madness"],
+        "instruction": """以下のJSONキーのみを含む厳密なJSONオブジェクトを返してください：
+{
+  "shimoneta_real": "【第5章：下ネタのリアルと男の哀愁】高尚なインテリ気取りをぶち壊す生々しい快楽、勃起の衝動、賢者タイムの虚無感、男のどうしようもない哀愁と本能を痛快かつユーモラスに書き切る（600〜850文字、\\n\\nで段落分け）",
+  "sales_ranking_analysis": "【歴代売上ランキング＆社会現象分析】当時のレンタル・セル市場での熱狂、大衆心理と消費社会の欲望、なぜこの作品が記録的メガヒットに至ったのかを鋭く紐解く批評（450〜650文字、\\n\\nで段落分け）",
+  "art_scores": {
+    "artistic": "1.0〜5.0の数値文字列（例: 4.8）",
+    "nostalgia": "1.0〜5.0の数値文字列",
+    "complex": "1.0〜5.0の数値文字列",
+    "practical": "1.0〜5.0の数値文字列",
+    "madness": "1.0〜5.0の数値文字列"
+  },
+  "curator_verdict": "総括・キュレーターの最終評。本作を観るべき決定的な理由と読後感を高める熱い結び（350〜500文字、\\n\\nで段落分け）"
+}""",
+    },
+]
+
 
 class ModernArtAVEngine:
-    def __init__(self, blog_id=None):
+    def __init__(self, blog_id=None, draft_file=None):
         self.livedoor_id = os.getenv("LIVEDOOR_ID")
         self.api_key = os.getenv("LIVEDOOR_API_KEY")
         self.blog_id = blog_id or os.getenv("LIVEDOOR_BLOG_ID", "ranking000")
         self.gemini_api_key = os.getenv("GEMINI_API_KEY")
         self.model_name = "gemini-3.5-flash"
+        self.draft_file = draft_file or DRAFT_FILE
         self.dmm = DMMClient()
+
+    def _load_draft(self):
+        data = load_json_safe(self.draft_file, default=None)
+        return data if isinstance(data, dict) else None
+
+    def _save_draft(self, draft):
+        draft["updated_at"] = datetime.datetime.now().isoformat(timespec="seconds")
+        save_json_atomic(self.draft_file, draft)
+
+    def _clear_draft(self):
+        if os.path.exists(self.draft_file):
+            try:
+                os.remove(self.draft_file)
+            except OSError as e:
+                print(f"[下書き削除エラー] {e}")
 
     def upload_image(self, image_source, content_type="image/jpeg"):
         """画像をライブドアブログにアップロードし、livedoor.blogimg.jpの画像URLを返す（OGP・アイキャッチ用）"""
@@ -433,92 +519,219 @@ class ModernArtAVEngine:
             "phenomenon": phenomenon
         }
 
-    def generate_art_criticism_content(self, work, target_info):
-        """Gemini AIを活用して【現代アートとしてのAV】本格評論本文を執筆する"""
-        if not self.gemini_api_key:
-            return self._fallback_art_content(work, target_info)
+    def _build_part_prompt(self, work, target_info, part_spec, completed_parts):
+        """指定パートの批評JSON生成プロンプトを構築"""
+        prev_lines = []
+        for p in MODERN_ART_PARTS:
+            if p["key"] in completed_parts:
+                pdata = completed_parts[p["key"]]
+                for k, v in pdata.items():
+                    if isinstance(v, str):
+                        snippet = re.sub(r"\s+", " ", v).strip()[:100]
+                        prev_lines.append(f"- {k}: {snippet}...")
+        prev_context = "\n".join(prev_lines) if prev_lines else "（冒頭パートです）"
 
-        models_to_try = [self.model_name, "gemini-2.5-flash", "gemini-3.5-flash", "gemini-flash-latest", "gemini-2.5-pro"]
-        # 重複削除
-        seen_models = set()
-        unique_models = [m for m in models_to_try if m and not (m in seen_models or seen_models.add(m))]
-
-        import google.generativeai as genai
-        genai.configure(api_key=self.gemini_api_key)
-
-        prompt = f"""あなたは現代アート評論家であり、同時に日本のサブカルチャー・ゼロ年代カルチャー・性風俗史を熟知した先鋭的な文化批評家です。
-以下のAV作品および出演女優について、批評シリーズ【現代アートとしてのAV】の記事本文を執筆してください。
+        return f"""あなたは現代アート評論家であり、同時に日本のサブカルチャー・ゼロ年代カルチャー・性風俗史を熟知した先鋭的な文化批評家です。
+以下のAV作品および出演女優について、批評シリーズ【現代アートとしてのAV】の記事を【3パート分割】で濃密に執筆しています。
 
 【対象作品情報】
 ・作品タイトル: {work['title']}
 ・出演女優: {work['actress']}
-・時代背景/コンセプト: {target_info['era']} / {target_info['concept']}
-・メーカー: {work['maker']}
-・リリース日: {work['date']}
+・時代背景/コンセプト: {target_info.get('era', '')} / {target_info.get('concept', '')}
+・メーカー: {work.get('maker', '公式メーカー')}
+・リリース日: {work.get('date', '配信中')}
 ・歴代売上実績: {work.get('sales_rank', '歴代年間売上上位')}
 ・ユーザー評価支持率: {work.get('rating_score', '高評価殿堂入り')}
 ・社会的熱狂インパクト: {work.get('phenomenon', '社会現象的メガヒット')}
 
-【絶対厳守の批評軸】
-以下の各セクションを痛快かつ知的な文体で深く掘り下げてください：
-1. 【現代アートの要素】:
-   - 単なるエロ動画・性欲処理としての消費を脱構築する視点。
-   - マルセル・デュシャンのレディメイド、アンディ・ウォーホルのポップアート、身体パフォーマンスアート、カメラのまなざしと女優の肉体の緊張関係、虚構と実存の境界線としての美学。
-2. 【2000年代のポップカルチャー（その時代に一番お金を持ってる世代の青春文化）】:
-   - ゼロ年代（2000年代）の空気感。現在40代〜50代となった団塊ジュニア・就職氷河期世代がかつて熱狂した青春の原風景。
-   - ガラケー（パケ死、着メロ、写メール）、浜崎あゆみや倖田來未に代表されるギャル全盛期、渋谷センター街と秋葉原、デフレ日本の閉塞感、深夜番組（『やりすぎコージー』等）の熱気と哀愁。
-   - （※現在の女優の場合は、ゼロ年代から現代のSNS・デジタル文化への変遷と対比させて論じてください）
-3. 【自分のコンプレックス】:
-   - 男性のリアルな劣等感、童貞性、モテないトラウマ、身体や容姿へのコンプレックス、性欲と承認欲求、フェティシズムの深淵。
-4. 【自国のコンプレックス】:
-   - 日本社会の同調圧力、「失われた30年」の陰鬱な空気、欧米へのコンプレックスと独自の「ガラパゴス的変態性・過剰なフェティシズム」への倒錯した誇り、性モラルと建前のダブルスタンダード。
-5. 【下ネタ（ユーモアと肉欲のリアル）】:
-   - 高尚なインテリ気取りの机上の空論で終わらせず、「とはいえ、結局ちんこがビンビンになって抜いた」「賢者タイムの圧倒的虚無感」「男のどうしようもない哀愁と本能」という、泥臭く笑える下ネタと肉欲のリアルを絶妙に交えて痛快に書くこと！
-6. 【歴代売上ランキングと大衆熱狂の分析】:
-   - 単に個人の嗜好にとどまらず、なぜこの作品が市場で記録的メガヒットとなり、当時のTSUTAYA・ゲオでの貸出フィーバーや店頭即完売を巻き起こしたのか。大衆心理と消費社会の欲望から鋭く分析すること。
+【すでに執筆済みの内容（同じ表現や論点を繰り返さず自然に繋げてください）】
+{prev_context}
 
-【出力フォーマット（必ず厳密なJSON形式のみで返してください）】
-{{
-  "catchphrase": "記事全体の刺激的で芸術的なキャッチコピー（40文字以内）",
-  "intro": "導入部。なぜ本作・本女優が現代アートとして批評されるべきなのか、時代の空気とともに語る（300〜450文字）",
-  "contemporary_art": "【第1章：現代アートとしての脱構築】身体性、カメラワーク、演出、虚構とリアルについての鋭い美術批評（400〜550文字）",
-  "pop_culture_2000s": "【第2章：ゼロ年代ポップカルチャーと青春の亡霊】2000年代のガラケー・ギャル文化・デフレ日本と、今お金を持つ40〜50代の青春の記憶（400〜550文字）",
-  "personal_complex": "【第3章：男のコンプレックスと童貞性の深淵】男たちの劣等感、性的フェティシズム、承認欲求をどう救済（あるいは解体）したか（350〜500文字）",
-  "national_complex": "【第4章：自国日本のガラパゴス的倒錯】欧米への劣等感、建前社会と異常進化を遂げたエロス文化の深層心理（350〜500文字）",
-  "shimoneta_real": "【第5章：下ネタのリアルと男の哀愁】高尚な芸術論をぶち壊す生々しい快楽、勃起の衝動、賢者タイムの真実（350〜500文字）",
-  "sales_ranking_analysis": "【歴代売上ランキング＆社会現象分析】当時のTSUTAYA/ゲオでの貸出フィーバー、店頭即完売、大衆が熱狂した市場的インパクトを、男たちの欲望と消費のリアルから鋭く紐解く批評（280〜400文字）",
-  "art_scores": {{
-    "artistic": "アート性（1〜5の数値。例: 4.8）",
-    "nostalgia": "ゼロ年代カルチャー度（1〜5の数値）",
-    "complex": "コンプレックス共鳴度（1〜5の数値）",
-    "practical": "実用抜ける度（1〜5の数値）",
-    "madness": "過剰・狂気度（1〜5の数値）"
-  }},
-  "curator_verdict": "総括・キュレーターの最終評。本作を観るべき理由の決定打（250〜350文字）"
-}}
+【今回執筆するパート】
+パート名: {part_spec['label']}
+{part_spec['instruction']}
+
+【厳守ルール】
+- 厳密なJSONオブジェクトのみを出力すること（コードブロックや前置き不要）。
+- 値の中の改行は必ず `\\n\\n` で表現し、ダブルクォーテーション `"` は文章内で極力使わずカギ括弧 `「」`・`『』` を使うこと。
+- 薄い一般論や定型文を避け、この作品タイトル・女優・メーカー・時代背景に踏み込んだ鋭く痛快な批評にすること。
+- 各項目は必ず指定の文字数レンジをしっかり満たす濃密な長文にすること。
 """
 
-        for current_model_name in unique_models:
+    def _validate_part_data(self, data, part_spec):
+        """パート単位のJSONデータ品質検証。(ok, reason) を返す"""
+        if not isinstance(data, dict):
+            return False, "JSONデータがdictではありません"
+        total_chars = 0
+        for field, min_len in part_spec.get("field_mins", {}).items():
+            val = data.get(field)
+            if not isinstance(val, str):
+                return False, f"必須フィールド '{field}' が不足または文字列ではありません"
+            length = plain_text_len(val)
+            if length < min_len:
+                return False, f"フィールド '{field}' の文字数不足 ({length} < {min_len})"
+            total_chars += length
+
+        if total_chars < part_spec.get("min_total_chars", 0):
+            return False, f"パート合計文字数不足 ({total_chars} < {part_spec['min_total_chars']})"
+
+        req_scores = part_spec.get("required_score_keys")
+        if req_scores:
+            scores = data.get("art_scores")
+            if not isinstance(scores, dict):
+                return False, "art_scores が不足またはdictではありません"
+            for sk in req_scores:
+                sval = str(scores.get(sk, "")).strip()
+                try:
+                    num = float(sval)
+                    if not (1.0 <= num <= 5.0):
+                        return False, f"art_scores.{sk} が範囲外 ({sval})"
+                except ValueError:
+                    return False, f"art_scores.{sk} が数値ではありません ({sval})"
+
+        return True, "OK"
+
+    def generate_or_resume_draft(self, actress_name=None, dry_run=False, discard_draft=False, max_parts_per_run=None):
+        """
+        3パート分割＋下書き保存・再開対応で【現代アートとしてのAV】記事を生成する。
+        トークン上限・APIエラー・JSON異常・検証NG時は絶対に定型文を出さず、下書きを保存して ('DEFERRED_DRAFT', draft) を返す。
+        """
+        if discard_draft:
+            print("[下書き破棄] 既存の下書きを破棄して新規作成します。", flush=True)
+            self._clear_draft()
+
+        draft = self._load_draft()
+        if draft and draft.get("status") == "in_progress":
+            draft_work = draft.get("work") or {}
+            draft_actress = str(draft_work.get("actress", ""))
+            if actress_name and actress_name not in draft_actress and draft_actress not in actress_name:
+                print(
+                    f"[下書き保護] 未完了の下書き（女優: {draft_actress} / 作品: {draft_work.get('title', '')}）が存在するため、"
+                    "別女優での上書きを中止します。先に完了させるか --discard-draft を指定してください。",
+                    flush=True,
+                )
+                return "DEFERRED_DRAFT", draft
+            work = draft["work"]
+            target_info = draft["target_info"]
+            print(
+                f"[下書き再開] 前回未完了の現代アート批評を続きから製作します: {work.get('actress')}『{work.get('title', '')[:30]}』 "
+                f"(完了済み: {len(draft.get('completed_parts', {}))}/{len(MODERN_ART_PARTS)}パート)",
+                flush=True,
+            )
+        else:
+            work, target_info = self.fetch_target_work(actress_name=actress_name)
+            if not work:
+                print("[エラー] 対象作品を取得できませんでした。", flush=True)
+                return "ERROR_NO_WORK", None
+            now_iso = datetime.datetime.now().isoformat(timespec="seconds")
+            draft = {
+                "status": "in_progress",
+                "work": work,
+                "target_info": target_info,
+                "completed_parts": {},
+                "attempts": 0,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+                "last_error": None,
+            }
+
+        draft["attempts"] = draft.get("attempts", 0) + 1
+        self._save_draft(draft)
+
+        completed_parts = draft.setdefault("completed_parts", {})
+        processed_this_run = 0
+
+        print("==================================================", flush=True)
+        print("【現代アートとしてのAV 製作開始】", flush=True)
+        print(f"対象女優: {work.get('actress')} / 作品: {work.get('title')}", flush=True)
+        print(f"試行回数: {draft['attempts']}回目", flush=True)
+        print("==================================================", flush=True)
+
+        for idx, part in enumerate(MODERN_ART_PARTS, start=1):
+            pkey = part["key"]
+            if pkey in completed_parts:
+                print(f"[パート {idx}/{len(MODERN_ART_PARTS)}] {part['label']} -> 作成済み（スキップ）", flush=True)
+                continue
+
+            if max_parts_per_run is not None and processed_this_run >= max_parts_per_run:
+                print(
+                    f"[制作途中・次回継続] max_parts_per_run={max_parts_per_run} に到達したため投稿を見送り、下書きを保存しました。",
+                    flush=True,
+                )
+                self._save_draft(draft)
+                return "DEFERRED_DRAFT", draft
+
+            print(f"[パート {idx}/{len(MODERN_ART_PARTS)}] {part['label']} -> 生成中...", flush=True)
+            prompt = self._build_part_prompt(work, target_info, part, completed_parts)
             try:
-                print(f"[Gemini 評論生成試行] モデル: {current_model_name}")
-                model = genai.GenerativeModel(current_model_name)
-                response = model.generate_content(prompt)
-                text = response.text.strip()
+                api_res = call_gemini_rest(self.gemini_api_key, prompt, max_output_tokens=16384)
+            except Exception as api_err:
+                draft["last_error"] = f"API error at {pkey}: {api_err}"
+                self._save_draft(draft)
+                print(f"[投稿見送り] Gemini APIエラーのため投稿せず下書きを保存しました。次回実行時に続きから製作します。\n  詳細: {api_err}", flush=True)
+                return "DEFERRED_DRAFT", draft
 
-                # JSONの抽出
-                if "```json" in text:
-                    text = text.split("```json")[1].split("```")[0].strip()
-                elif "```" in text:
-                    text = text.split("```")[1].split("```")[0].strip()
+            processed_this_run += 1
+            finish_reason = api_res["finish_reason"]
+            model_used = api_res["model"]
+            usage = api_res.get("usage", {})
+            print(
+                f"  -> model={model_used} / finishReason={finish_reason} / "
+                f"usage={usage.get('candidatesTokenCount', '?')} out tokens",
+                flush=True,
+            )
 
-                data = json.loads(text)
-                print(f"[Gemini 評論生成成功] モデル: {current_model_name}")
-                return data
-            except Exception as e:
-                print(f"[Gemini API試行失敗 ({current_model_name})]: {e}")
+            if finish_reason == "MAX_TOKENS":
+                draft["last_error"] = f"MAX_TOKENS at {pkey}"
+                self._save_draft(draft)
+                print("[投稿見送り] トークン上限に達したため投稿せず下書きを保存しました。次回実行時にこのパートから再開します。", flush=True)
+                return "DEFERRED_DRAFT", draft
 
-        print("[警告] すべてのGeminiモデルで生成失敗したため、フォールバック批評を使用します")
-        return self._fallback_art_content(work, target_info)
+            try:
+                parsed = extract_json_dict(api_res["text"])
+            except Exception as parse_err:
+                draft["last_error"] = f"JSON parse error at {pkey}: {parse_err}"
+                self._save_draft(draft)
+                print(f"[投稿見送り] JSON解析失敗のため投稿せず下書きを保存しました。次回実行時に再試行します: {parse_err}", flush=True)
+                return "DEFERRED_DRAFT", draft
+
+            ok, reason = self._validate_part_data(parsed, part)
+            if not ok:
+                draft["last_error"] = f"Validation failed at {pkey}: {reason}"
+                self._save_draft(draft)
+                print(f"[投稿見送り] 品質検証NG ({reason}) のため投稿せず下書きを保存しました。次回実行時に再試行します。", flush=True)
+                return "DEFERRED_DRAFT", draft
+
+            completed_parts[pkey] = parsed
+            draft["last_error"] = None
+            self._save_draft(draft)
+            part_chars = sum(plain_text_len(v) for v in parsed.values() if isinstance(v, str))
+            print(f"  -> [検証OK] {part['label']} 完了 ({part_chars}文字)", flush=True)
+
+        art_data = {}
+        for p in MODERN_ART_PARTS:
+            art_data.update(completed_parts[p["key"]])
+
+        prose_fields = [
+            "catchphrase",
+            "intro",
+            "contemporary_art",
+            "pop_culture_2000s",
+            "personal_complex",
+            "national_complex",
+            "shimoneta_real",
+            "sales_ranking_analysis",
+            "curator_verdict",
+        ]
+        total_plain = sum(plain_text_len(art_data.get(k, "")) for k in prose_fields)
+        if total_plain < 4000:
+            draft["last_error"] = f"Total chars too short ({total_plain} < 4000)"
+            self._save_draft(draft)
+            print(f"[全体検証NG] 合計文字数が不足しています ({total_plain} < 4000)。投稿を見送り、下書きを保持します。", flush=True)
+            return "DEFERRED_DRAFT", draft
+
+        print(f"[全パート完成・検証OK] 合計本文 {total_plain}文字", flush=True)
+        return "COMPLETE", {"work": work, "target_info": target_info, "art_data": art_data, "draft": draft}
 
     def _fallback_art_content(self, work, target_info):
         """APIエラー時のフォールバック批評データ"""
@@ -545,12 +758,7 @@ class ModernArtAVEngine:
     def generate_modern_art_html(self, work, art_data):
         """【現代アートとしてのAV】の美麗なHTML記事を生成する"""
         # ライブドアの255バイト制限対策：作品タイトルが長大すぎる場合はスマートに短縮
-        work_title = work['title']
-        if len(work_title.encode('utf-8')) > 110:
-            wt = work_title
-            while len(wt.encode('utf-8')) > 105:
-                wt = wt[:-1]
-            work_title = wt + "…"
+        work_title = truncate_utf8_bytes(work['title'], max_bytes=110, suffix="…")
             
         title = f"【現代アートとしてのAV】『{work_title}』批評解体――{work['actress']}が体現するゼロ年代ポップカルチャーと男のコンプレックス"
         category = "現代アートとしてのAV"
@@ -1061,7 +1269,7 @@ class ModernArtAVEngine:
     <h1 class="art-title">『{work['title']}』</h1>
     <div class="art-catch">✦ {art_data.get('catchphrase', '身体と時代の深層を抉る現代アート批評')} ✦</div>
     <div class="art-intro-box">
-      {art_data.get('intro', '')}
+      {clean_prose_to_html(art_data.get('intro', ''))}
     </div>
   </div>
 
@@ -1092,7 +1300,7 @@ class ModernArtAVEngine:
       <span>CHAPTER 1: 現代アートとしての脱構築――身体とまなざしの力学</span>
     </div>
     <div class="art-critique-body">
-      {art_data.get('contemporary_art', '')}
+      {clean_prose_to_html(art_data.get('contemporary_art', ''))}
     </div>
     {ch1_imgs}
   </div>
@@ -1104,7 +1312,7 @@ class ModernArtAVEngine:
       <span>CHAPTER 2: 2000年代ポップカルチャー――今お金を持つ世代の青春の残照</span>
     </div>
     <div class="art-critique-body">
-      {art_data.get('pop_culture_2000s', '')}
+      {clean_prose_to_html(art_data.get('pop_culture_2000s', ''))}
     </div>
     {ch2_imgs}
   </div>
@@ -1116,7 +1324,7 @@ class ModernArtAVEngine:
       <span>CHAPTER 3: 個人のコンプレックス――童貞性と劣等感の救済</span>
     </div>
     <div class="art-critique-body">
-      {art_data.get('personal_complex', '')}
+      {clean_prose_to_html(art_data.get('personal_complex', ''))}
     </div>
     {ch3_imgs}
   </div>
@@ -1128,7 +1336,7 @@ class ModernArtAVEngine:
       <span>CHAPTER 4: 自国日本のコンプレックス――ガラパゴス的エロスの倒錯</span>
     </div>
     <div class="art-critique-body">
-      {art_data.get('national_complex', '')}
+      {clean_prose_to_html(art_data.get('national_complex', ''))}
     </div>
     {ch4_imgs}
   </div>
@@ -1140,7 +1348,7 @@ class ModernArtAVEngine:
       <span>CHAPTER 5: 下ネタと肉欲の真実――高尚さを打ち破る男の哀愁</span>
     </div>
     <div class="art-critique-body">
-      {art_data.get('shimoneta_real', '')}
+      {clean_prose_to_html(art_data.get('shimoneta_real', ''))}
     </div>
     {ch5_imgs}
   </div>
@@ -1165,7 +1373,7 @@ class ModernArtAVEngine:
     </div>
     <div class="art-sales-analysis">
       <strong style="display:block; margin-bottom:8px; font-size:15px; color:#fbbf24;">📊 文化批評キュレーター分析：なぜ大衆はこの作品を狂気的に買い求めたのか</strong>
-      {sales_analysis}
+      {clean_prose_to_html(sales_analysis)}
     </div>
   </div>
 
@@ -1203,7 +1411,7 @@ class ModernArtAVEngine:
   <div class="art-verdict-box">
     <div class="art-verdict-title">🌟 CURATOR'S VERDICT / 批評総括</div>
     <div class="art-verdict-body">
-      {art_data.get('curator_verdict', '')}
+      {clean_prose_to_html(art_data.get('curator_verdict', ''))}
     </div>
     <a href="{work['affiliate_url']}" class="btn-art-watch" target="_blank" rel="noopener">
       🎬 『{work['actress']}』の芸術的傑作を本編で体感する &gt;
@@ -1215,55 +1423,60 @@ class ModernArtAVEngine:
         return title, html, category, tags
 
 
-    def post_article(self, actress_name=None, dry_run=False, publish=True):
-        """作品取得からAI批評、画像アップロード、投稿、ntfy通知までを一貫実行する"""
-        work, target_info = self.fetch_target_work(actress_name=actress_name)
-        if not work:
-            print("[エラー] 対象作品を取得できませんでした。")
-            return None, None
-
-        # 先頭（パッケージ）画像をライブドアにアップロードして公式OGP・アイキャッチ画像化
-        if work.get("image_url"):
-            uploaded_img = self.upload_image(work["image_url"])
-            if uploaded_img:
-                work["image_url"] = uploaded_img
-
-        print("Gemini AIで【現代アートとしてのAV】本格批評を執筆中...")
-        art_data = self.generate_art_criticism_content(work, target_info)
-
-        title, html_content, category, tags = self.generate_modern_art_html(work, art_data)
-
-        if dry_run:
-            print(f"[DRY-RUN] タイトル: {title}")
-            print(f"[DRY-RUN] カテゴリー: {category}")
-            print(f"[DRY-RUN] HTML文字数: {len(html_content)}")
+    def post_article(self, actress_name=None, dry_run=False, publish=True, discard_draft=False, max_parts_per_run=None):
+        """3パート分割生成（途中中断時は下書き保存・次回再開）→完成時のみ画像アップロード・投稿・履歴更新を行う"""
+        original_draft_file = self.draft_file
+        if dry_run and os.path.abspath(self.draft_file) == os.path.abspath(DRAFT_FILE):
             os.makedirs("scratch", exist_ok=True)
-            with open("scratch/modern_art_preview.html", "w", encoding="utf-8") as f:
-                f.write(html_content)
-            print("プレビューを scratch/modern_art_preview.html に保存しました。")
-            return title, html_content
+            self.draft_file = os.path.join(os.path.dirname(__file__), "scratch", "modern_art_draft_dryrun.json")
 
-        # AtomPubでライブドアブログへ投稿
-        endpoint = f"https://livedoor.blogcms.jp/atompub/{self.blog_id}/article"
-        
-        # タイトル長（255バイト制限）対策
-        safe_title = title
-        if len(safe_title.encode('utf-8')) > 240:
-            while len((safe_title + "...").encode('utf-8')) > 240 and len(safe_title) > 0:
-                safe_title = safe_title[:-1]
-            safe_title += "..."
-        escaped_title = saxutils.escape(safe_title)
+        try:
+            status, payload = self.generate_or_resume_draft(
+                actress_name=actress_name,
+                dry_run=dry_run,
+                discard_draft=discard_draft,
+                max_parts_per_run=max_parts_per_run,
+            )
+            if status == "DEFERRED_DRAFT":
+                return None, "DEFERRED_DRAFT"
+            if status != "COMPLETE":
+                return None, None
 
-        category_tags = ""
-        seen_tags = set()
-        for tag in [category] + tags[:8]:
-            tag_str = str(tag).strip()
-            if tag_str and tag_str not in seen_tags:
-                seen_tags.add(tag_str)
-                category_tags += f'<category term="{saxutils.escape(tag_str)}" />\n'
+            work = payload["work"]
+            art_data = payload["art_data"]
 
-        draft_val = "no" if publish else "yes"
-        xml_payload = f'''<?xml version="1.0" encoding="utf-8"?>
+            if not dry_run and work.get("image_url"):
+                uploaded_img = self.upload_image(work["image_url"])
+                if uploaded_img:
+                    work["image_url"] = uploaded_img
+
+            title, html_content, category, tags = self.generate_modern_art_html(work, art_data)
+
+            if dry_run:
+                print(f"[DRY-RUN] タイトル: {title}")
+                print(f"[DRY-RUN] カテゴリー: {category}")
+                print(f"[DRY-RUN] HTML文字数: {len(html_content)}")
+                os.makedirs("scratch", exist_ok=True)
+                with open("scratch/modern_art_preview.html", "w", encoding="utf-8") as f:
+                    f.write(html_content)
+                self._clear_draft()
+                print("プレビューを scratch/modern_art_preview.html に保存しました。")
+                return title, html_content
+
+            endpoint = f"https://livedoor.blogcms.jp/atompub/{self.blog_id}/article"
+            safe_title = truncate_utf8_bytes(title, max_bytes=240, suffix="...")
+            escaped_title = saxutils.escape(safe_title)
+
+            category_tags = ""
+            seen_tags = set()
+            for tag in [category] + tags[:8]:
+                tag_str = str(tag).strip()
+                if tag_str and tag_str not in seen_tags:
+                    seen_tags.add(tag_str)
+                    category_tags += f'<category term="{saxutils.escape(tag_str)}" />\n'
+
+            draft_val = "no" if publish else "yes"
+            xml_payload = f'''<?xml version="1.0" encoding="utf-8"?>
 <entry xmlns="http://www.w3.org/2005/Atom"
        xmlns:app="http://www.w3.org/2007/app">
   <title>{escaped_title}</title>
@@ -1276,88 +1489,98 @@ class ModernArtAVEngine:
   </app:control>
 </entry>'''
 
-        print(f"ライブドアブログ ({self.blog_id}) へ【現代アートとしてのAV】記事を投稿中... [{safe_title[:30]}...]")
-        res = requests.post(
-            endpoint,
-            auth=HTTPBasicAuth(self.livedoor_id, self.api_key),
-            data=xml_payload.encode('utf-8'),
-            headers={'Content-Type': 'application/atom+xml;type=entry'},
-            timeout=25
-        )
+            print(f"ライブドアブログ ({self.blog_id}) へ【現代アートとしてのAV】記事を投稿中... [{safe_title[:30]}...]")
+            res = requests.post(
+                endpoint,
+                auth=HTTPBasicAuth(self.livedoor_id, self.api_key),
+                data=xml_payload.encode('utf-8'),
+                headers={'Content-Type': 'application/atom+xml;type=entry'},
+                timeout=25
+            )
 
-        if res.status_code in [200, 201]:
-            art_url = ""
-            try:
-                import xml.etree.ElementTree as ET
-                root = ET.fromstring(res.text)
-                ns = {'atom': 'http://www.w3.org/2005/Atom'}
-                alt_links = [l.attrib.get('href') for l in root.findall('atom:link', ns) if l.attrib.get('rel') == 'alternate']
-                if alt_links:
-                    art_url = alt_links[0]
-            except Exception:
-                pass
-
-            if not art_url:
-                art_url = "https://ranking000.livedoor.blog/"
-
-            print(f"[SUCCESS] 投稿成功！ ステータス: {res.status_code}")
-            print(f"[公開URL] {art_url}")
-
-            # 投稿履歴の保存（重複防止ローテーション用）
-            try:
-                hist = []
-                if os.path.exists(HISTORY_FILE):
-                    with open(HISTORY_FILE, "r", encoding="utf-8") as f:
-                        hist = json.load(f)
-                hist.append({
-                    "actress": work["actress"],
-                    "cid": work.get("content_id", ""),
-                    "title": safe_title,
-                    "url": art_url,
-                    "date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                })
-                with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-                    json.dump(hist, f, ensure_ascii=False, indent=2)
-                print(f"[履歴更新] {HISTORY_FILE} に投稿履歴を記録しました。")
-            except Exception as e:
-                print(f"[履歴保存エラー] {e}")
-
-            # ntfy への自動通知
-            if publish:
+            if res.status_code in [200, 201]:
+                art_url = ""
                 try:
-                    from notifier import ArticleNotifier
-                    notifier = ArticleNotifier()
-                    notifier.send_notification_email(
-                        title=safe_title,
-                        article_url=art_url,
-                        category="現代アートとしてのAV",
-                        blog_title="大人の性教育",
-                        hashtags=["現代アートとしてのAV", "カルチャー批評", work["actress"]],
-                        image_url=work.get("image_url")
-                    )
-                except Exception as notify_err:
-                    print(f"[通知送信エラー] {notify_err}")
+                    import xml.etree.ElementTree as ET
+                    root = ET.fromstring(res.text)
+                    ns = {'atom': 'http://www.w3.org/2005/Atom'}
+                    alt_links = [l.attrib.get('href') for l in root.findall('atom:link', ns) if l.attrib.get('rel') == 'alternate']
+                    if alt_links:
+                        art_url = alt_links[0]
+                except Exception:
+                    pass
 
-            return safe_title, art_url
-        else:
-            print(f"[FAILED] 投稿失敗: {res.status_code}")
-            print(res.text)
-            raise RuntimeError(f"ライブドアブログ投稿失敗: {res.status_code} - {res.text}")
+                if not art_url:
+                    art_url = "https://ranking000.livedoor.blog/"
+
+                print(f"[SUCCESS] 投稿成功！ ステータス: {res.status_code}")
+                print(f"[公開URL] {art_url}")
+
+                try:
+                    hist = load_json_safe(HISTORY_FILE, default=[])
+                    if not isinstance(hist, list):
+                        hist = []
+                    hist.append({
+                        "actress": work["actress"],
+                        "cid": work.get("content_id", ""),
+                        "title": safe_title,
+                        "url": art_url,
+                        "date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    })
+                    save_json_atomic(HISTORY_FILE, hist)
+                    print(f"[履歴更新] {HISTORY_FILE} に投稿履歴を記録しました。")
+                except Exception as e:
+                    print(f"[履歴保存エラー] {e}")
+
+                self._clear_draft()
+
+                if publish:
+                    try:
+                        from notifier import ArticleNotifier
+                        notifier = ArticleNotifier()
+                        notifier.send_notification_email(
+                            title=safe_title,
+                            article_url=art_url,
+                            category="現代アートとしてのAV",
+                            blog_title="大人の性教育",
+                            hashtags=["現代アートとしてのAV", "カルチャー批評", work["actress"]],
+                            image_url=work.get("image_url")
+                        )
+                    except Exception as notify_err:
+                        print(f"[通知送信エラー] {notify_err}")
+
+                return safe_title, art_url
+            else:
+                print(f"[FAILED] 投稿失敗: {res.status_code}（下書きファイルは次回リトライのため保持します）")
+                print(res.text)
+                raise RuntimeError(f"ライブドアブログ投稿失敗: {res.status_code} - {res.text}")
+        finally:
+            self.draft_file = original_draft_file
+
 
 if __name__ == "__main__":
     import argparse
     import sys
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(description="【現代アートとしてのAV】記事生成・投稿スクリプト")
     parser.add_argument("--actress", type=str, default=None, help="対象のAV女優名 (例: 吉沢明歩, 及川奈央, 麻美ゆま, 三上悠亜 等 / 省略で自動ローテーション)")
     parser.add_argument("--blog-id", type=str, default=None, help="投稿先ライブドアブログID (デフォルト: ranking000)")
     parser.add_argument("--dry-run", action="store_true", help="投稿せずHTMLプレビューのみ生成する")
     parser.add_argument("--draft", action="store_true", help="公開せず下書き保存する")
+    parser.add_argument("--discard-draft", action="store_true", help="保存済みの未完了下書きを破棄して新規作成")
+    parser.add_argument("--max-parts-per-run", type=int, default=None, help="1回の実行で生成する最大パート数（テスト・分割用）")
     args = parser.parse_args()
 
     try:
         engine = ModernArtAVEngine(blog_id=args.blog_id)
-        engine.post_article(actress_name=args.actress, dry_run=args.dry_run, publish=not args.draft)
+        engine.post_article(
+            actress_name=args.actress,
+            dry_run=args.dry_run,
+            publish=not args.draft,
+            discard_draft=args.discard_draft,
+            max_parts_per_run=args.max_parts_per_run,
+        )
     except Exception as e:
         print(f"[実行エラー] {e}")
         sys.exit(1)
-

@@ -51,7 +51,11 @@ jobs:
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
-          git add modern_art_history.json || true
-          git commit -m "Update modern art review history [skip ci]" || echo "No changes to commit"
-          git pull --rebase origin master || true
-          git push || true
+          git add -A modern_art_history.json modern_art_draft.json || true
+          if ! git diff --cached --quiet; then
+            git commit -m "Update modern art review state [skip ci]"
+            git pull --rebase --autostash origin master || true
+            git push || true
+          else
+            echo "No changes to commit"
+          fi
