@@ -304,6 +304,49 @@ CATEGORIES = {
 HISTORY_FILE = os.path.join(os.path.dirname(__file__), "sex_tech_history.json")
 DRAFT_FILE = os.path.join(os.path.dirname(__file__), "sex_tech_draft.json")
 
+ARTICLE_ANGLES = [
+    {
+        "key": "beginner_basics",
+        "name": "初心者・基礎完全ガイド",
+        "desc": "初めて試す人でも失敗せず安心して実践できるよう、準備・基本フォーム・最初の一歩を丁寧に噛み砕いて解説する切り口",
+    },
+    {
+        "key": "long_term_couple",
+        "name": "マンネリ打破・交際歴が長いカップル／夫婦編",
+        "desc": "慣れや作業感を解消し、長年連れ添った2人に新鮮なドキドキと余韻を取り戻すための工夫や雰囲気づくりに特化した切り口",
+    },
+    {
+        "key": "female_perspective",
+        "name": "女性目線の本音・心理深掘り編",
+        "desc": "男性が良かれと思ってやりがちな行動と女性が本当に求めている触れ合いのギャップを、女性心理と本音の視点から解き明かす切り口",
+    },
+    {
+        "key": "recovery_troubleshoot",
+        "name": "失敗からのリカバリー＆苦手克服特化編",
+        "desc": "「痛がられた」「反応が薄い」「空気が止まった」といった失敗場面から立て直す具体的手順と原因別の修正に特化した切り口",
+    },
+    {
+        "key": "weekday_short_quality",
+        "name": "平日夜・短時間で濃密に満たす時短テク編",
+        "desc": "忙しく疲れた平日夜でも無理なく取り入れられ、短い時間で相手の満足度と親密さを引き上げる高効率アプローチに特化した切り口",
+    },
+    {
+        "key": "deep_sensory_slow",
+        "name": "スロー＆五感フル活用の濃密アプローチ編",
+        "desc": "急がず温度・吐息・香り・照明・触覚のグラデーションを活かして感度をじっくり育てる、大人のスローアプローチに特化した切り口",
+    },
+    {
+        "key": "communication_sync",
+        "name": "声掛け・合図・コミュニケーション連動編",
+        "desc": "無言プレイを卒業し、自然な確認・褒め言葉・呼吸や合図の共有によって相手の安心感と開放感を引き出す切り口",
+    },
+    {
+        "key": "advanced_mastery",
+        "name": "ワンランク上の応用・極めテク編",
+        "desc": "基本を押さえた人向けに、緩急の設計・複数要素の組み合わせ・微細な角度調整で満足度をもう一段引き上げる応用切り口",
+    },
+]
+
 ARTICLE_SECTIONS = [
     {
         "key": "intro_mechanism",
@@ -708,11 +751,13 @@ class SexTechniqueEngine:
 
     def select_next_topic(self, category_key=None):
         """
-        未投稿のトピックを優先的に選択する。
-        category_key が指定されていない場合は、履歴と日付に基づいて日替わりローテーション。
+        未投稿トピックを優先しつつ、全トピック消化後は
+        「投稿回数が少ない順 → 最終投稿日が古い順」で公平に回転させ、
+        未使用の切り口（アングル）を割り当てる。
         """
         cat_keys = list(CATEGORIES.keys())
         posted_topic_ids = set(self.history.get("posted_topics", []))
+        topic_runs = self.history.get("topic_runs") or {}
 
         # カテゴリ決定
         if not category_key or category_key not in CATEGORIES:
@@ -727,16 +772,124 @@ class SexTechniqueEngine:
         cat_info = CATEGORIES[category_key]
         topics = cat_info["topics"]
 
-        # 未投稿のトピックを探す
+        # 未投稿のトピックを優先
         unposted = [t for t in topics if t["id"] not in posted_topic_ids]
-
         if unposted:
-            selected_topic = unposted[0]
+            selected_topic = dict(unposted[0])
+            angle = ARTICLE_ANGLES[0]
+            cycle = 1
         else:
-            # 全て投稿済みの場合は古い順（またはランダム）に再選択
-            selected_topic = random.choice(topics)
+            # 投稿回数が少ない順 → 最終投稿日時が古い順 → 定義順
+            def sort_key(pair):
+                idx, topic = pair
+                run_info = topic_runs.get(topic["id"]) or {}
+                effective_count = max(1, int(run_info.get("count", 0)))
+                last_posted = str(run_info.get("last_posted", ""))
+                return (effective_count, last_posted, idx)
+
+            _, base_topic = min(enumerate(topics), key=sort_key)
+            selected_topic = dict(base_topic)
+            run_info = topic_runs.get(selected_topic["id"]) or {}
+            effective_count = max(1, int(run_info.get("count", 0)))
+            used_angles = set(run_info.get("used_angles") or [])
+            unused_angles = [a for a in ARTICLE_ANGLES if a["key"] not in used_angles]
+            if unused_angles:
+                angle = unused_angles[0]
+            else:
+                angle = ARTICLE_ANGLES[effective_count % len(ARTICLE_ANGLES)]
+            cycle = effective_count + 1
+
+        selected_topic["base_title"] = selected_topic["title"]
+        selected_topic["angle_key"] = angle["key"]
+        selected_topic["angle_name"] = angle["name"]
+        selected_topic["angle_desc"] = angle["desc"]
+        selected_topic["cycle"] = cycle
 
         return category_key, selected_topic
+
+    def _prepare_topic_variation(self, cat_key, topic_info):
+        """
+        2周目以降（または過去タイトルと重複するトピック）について、
+        切り口（アングル）に特化した新規タイトルと概要をGeminiで生成する。
+        1周目でタイトル未使用の場合はそのまま返す。
+        """
+        topic = dict(topic_info)
+        base_title = topic.get("base_title") or topic["title"]
+        angle_name = topic.get("angle_name") or ARTICLE_ANGLES[0]["name"]
+        angle_desc = topic.get("angle_desc") or ARTICLE_ANGLES[0]["desc"]
+        cycle = int(topic.get("cycle", 1))
+
+        posted_titles = list(self.history.get("posted_titles") or [])
+        existing_titles = set(posted_titles)
+        if topic["id"] in set(self.history.get("posted_topics") or []):
+            existing_titles.add(base_title)
+
+        if cycle <= 1 and topic["title"] not in existing_titles:
+            return topic
+
+        avoid_list = [base_title] + [t for t in posted_titles[-15:] if t != base_title]
+        avoid_block = "\n".join(f"- {t}" for t in avoid_list)
+        cat_name = CATEGORIES[cat_key].get("display_name", CATEGORIES[cat_key]["name"])
+
+        prompt = f"""
+あなたは男性向け恋愛・セックステクニック専門メディアの敏腕編集長です。
+同じ基本テーマを「別の切り口（アングル）」で新たに書き起こすため、読者が思わずクリックしたくなる**全く新しい記事タイトル**と**切り口特化の概要**を作成してください。
+
+【カテゴリ】{cat_name}
+【基本テーマ（参考）】{base_title}
+【基本の概要】{topic['summary']}
+【キーワード】{topic['keyword']}
+【今回の切り口（アングル）】{angle_name}
+【切り口の説明】{angle_desc}
+【周回数】第{cycle}周目
+
+【絶対に被らせてはいけない既存タイトル】
+{avoid_block}
+
+【出力ルール】
+- 以下のJSON形式のみを出力してください（余計な前置きやコードブロックは不要）。
+- title は 32〜58文字程度の自然な日本語で、今回の切り口が一目で伝わり既存タイトルと明確に差別化すること。
+- summary は 60〜120文字程度で、この切り口ならではの読者メリットと扱う具体内容を記載すること。
+
+{{"title": "ここに新規タイトル", "summary": "ここに切り口特化の概要"}}
+"""
+
+        # APIエラー（429/quota等）は呼び出し元へ伝えて下書き保護・次回再開させる
+        api_res = self.call_gemini(prompt, max_output_tokens=1024)
+        raw_text = (api_res.get("text") or "").strip()
+        cleaned = re.sub(r"^```(?:json|JSON)?\s*", "", raw_text)
+        cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+
+        new_title = ""
+        new_summary = ""
+        try:
+            m_json = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
+            parsed = json.loads(m_json.group(0) if m_json else cleaned)
+            if isinstance(parsed, dict):
+                new_title = str(parsed.get("title") or "").strip()
+                new_summary = str(parsed.get("summary") or "").strip()
+        except Exception as parse_err:
+            print(f"[タイトル生成JSON解析失敗] {parse_err} -> フォールバックタイトルを使用します。")
+
+        is_valid_title = (
+            bool(new_title)
+            and len(new_title) <= 80
+            and new_title not in existing_titles
+            and new_title != base_title
+        )
+        if not is_valid_title:
+            fallback_title = f"【{angle_name}】{base_title}"
+            if fallback_title in existing_titles:
+                fallback_title = f"【{angle_name}】{base_title}（第{cycle}弾）"
+            new_title = fallback_title
+            new_summary = f"{topic['summary']} 今回は特に「{angle_name}」（{angle_desc}）に焦点を当てて深掘り解説します。"
+        elif not new_summary:
+            new_summary = f"{topic['summary']} 今回は「{angle_name}」（{angle_desc}）に特化して実践的に解説します。"
+
+        topic["title"] = new_title
+        topic["summary"] = new_summary
+        print(f"[新規切り口タイトル決定] ({angle_name} / 第{cycle}周目) {new_title}")
+        return topic
 
     def _build_section_prompt(self, cat_key, topic_info, section_spec, completed_sections):
         """指定セクション用の高品質執筆プロンプトを構築する"""
@@ -746,6 +899,17 @@ class SexTechniqueEngine:
         title = topic_info["title"]
         summary = topic_info["summary"]
         keyword = topic_info["keyword"]
+        base_title = topic_info.get("base_title") or title
+        angle_name = topic_info.get("angle_name")
+        angle_desc = topic_info.get("angle_desc")
+
+        angle_block = ""
+        if angle_name:
+            angle_block = (
+                f"\n切り口（アングル）: {angle_name}（{angle_desc}）"
+                f"\n差別化方針: 基本テーマ「{base_title}」を今回の切り口「{angle_name}」に特化して執筆すること。"
+                "一般論の焼き直しを避け、この切り口ならではの具体例・声掛け・NG例・Q&Aを盛り込むこと。"
+            )
 
         prev_summary_lines = []
         for s in ARTICLE_SECTIONS:
@@ -766,7 +930,7 @@ class SexTechniqueEngine:
 カテゴリ: {display_name}（{cat_name}）
 タイトル: {title}
 概要: {summary}
-キーワード: {keyword}
+キーワード: {keyword}{angle_block}
 
 【すでに執筆済みのパート（重複せず、自然に繋げてください）】
 {prev_context}
@@ -798,11 +962,20 @@ class SexTechniqueEngine:
         category_data = CATEGORIES[cat_key]
         display_name = category_data.get("display_name", category_data["name"])
         tail_html = partial_html[-3000:] if len(partial_html) > 3000 else partial_html
+        base_title = topic_info.get("base_title") or topic_info["title"]
+        angle_name = topic_info.get("angle_name")
+        angle_desc = topic_info.get("angle_desc")
+        angle_line = ""
+        if angle_name:
+            angle_line = (
+                f"\n【切り口（アングル）】{angle_name}（{angle_desc}）"
+                f"\n【差別化方針】基本テーマ「{base_title}」の一般論ではなく、この切り口「{angle_name}」に特化して締めくくること。"
+            )
 
         return f"""
 あなたは先ほど途中まで執筆したセックステクニック記事のHTMLセクションを、中断地点から最後まで完成させるプロのエディターです。
 
-【記事タイトル】{topic_info['title']}（カテゴリ: {display_name}）
+【記事タイトル】{topic_info['title']}（カテゴリ: {display_name}）{angle_line}
 【作成中パート】{section_spec['label']}
 【このパートの要件】
 {section_spec['instruction']}
@@ -1183,6 +1356,7 @@ class SexTechniqueEngine:
                 "status": "in_progress",
                 "category_key": chosen_cat,
                 "topic": topic_info,
+                "title_prepared": False,
                 "completed_sections": {},
                 "partial_section": None,
                 "attempts": 0,
@@ -1194,11 +1368,30 @@ class SexTechniqueEngine:
         draft["attempts"] = draft.get("attempts", 0) + 1
         self._save_draft(draft)
 
+        if not draft.get("title_prepared", True):
+            try:
+                topic_info = self._prepare_topic_variation(chosen_cat, topic_info)
+                draft["topic"] = topic_info
+                draft["title_prepared"] = True
+                draft["last_error"] = None
+                self._save_draft(draft)
+            except Exception as prep_err:
+                draft["last_error"] = f"Title variation error: {prep_err}"
+                self._save_draft(draft)
+                if not dry_run:
+                    self._sync_state_to_git("Save in-progress sex technique draft [skip ci]")
+                print(
+                    f"[投稿見送り] 新規タイトル・切り口生成でAPIエラーが発生したため投稿せず下書きを保存しました。次回実行時に再試行します。\n  詳細: {prep_err}"
+                )
+                return "DEFERRED_DRAFT", draft
+
         cat_info = CATEGORIES[chosen_cat]
         print("==================================================")
         print("【セックステクニック自動投稿・製作開始】")
         print(f"日時: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
         print(f"選択カテゴリー: {cat_info['display_name']} (内部名: {cat_info['name']} / key: {chosen_cat})")
+        if topic_info.get("angle_name"):
+            print(f"切り口（アングル）: {topic_info['angle_name']} (第{topic_info.get('cycle', 1)}周目)")
         print(f"選択テーマ: {topic_info['title']}")
         print(f"試行回数: {draft['attempts']}回目")
         print("==================================================")
@@ -1394,8 +1587,37 @@ class SexTechniqueEngine:
                 print("セックステクニック記事の投稿に成功しました！")
                 if "posted_topics" not in self.history:
                     self.history["posted_topics"] = []
+                was_already_posted = bool(topic_id and topic_id in self.history["posted_topics"])
                 if topic_id and topic_id not in self.history["posted_topics"]:
                     self.history["posted_topics"].append(topic_id)
+
+                if topic_id:
+                    topic_runs = self.history.setdefault("topic_runs", {})
+                    entry = topic_runs.setdefault(
+                        topic_id,
+                        {
+                            "count": 1 if was_already_posted else 0,
+                            "last_posted": "",
+                            "used_angles": [],
+                        },
+                    )
+                    entry["count"] = max(int(entry.get("count", 0)), 1 if was_already_posted else 0) + 1
+                    entry["last_posted"] = datetime.datetime.now().isoformat(timespec="seconds")
+                    angle_key = topic_info.get("angle_key")
+                    if angle_key:
+                        used_angles = list(entry.get("used_angles") or [])
+                        if len(used_angles) >= len(ARTICLE_ANGLES):
+                            used_angles = [angle_key]
+                        elif angle_key not in used_angles:
+                            used_angles.append(angle_key)
+                        entry["used_angles"] = used_angles
+
+                posted_titles = self.history.setdefault("posted_titles", [])
+                if title and title not in posted_titles:
+                    posted_titles.append(title)
+                if len(posted_titles) > 200:
+                    self.history["posted_titles"] = posted_titles[-200:]
+
                 self.history["last_category"] = chosen_cat
                 self._save_history()
                 self._clear_draft()
