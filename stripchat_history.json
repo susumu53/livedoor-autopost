@@ -1,5 +1,5 @@
 {
-  "current_vol": 44,
+  "current_vol": 45,
   "posted_usernames": [
     "MIZUKI88888",
     "momo-anqi",
@@ -330,7 +330,13 @@
     "Suimin__",
     "xxmbaby666",
     "kaechandesu023",
-    "aizawa-ann"
+    "aizawa-ann",
+    "devi_tan",
+    "nana8133",
+    "hiyo0001",
+    "1999-4-1",
+    "gougou13",
+    "MOMO_445"
   ],
   "skipped_usernames": {
     "LinaFlowerss": "韓国語・韓国籍の根拠不足 (langs=['en', 'de', 'fr'])",
@@ -376,7 +382,8 @@
     "no_comms": "有効な公開画像が取得・アップロードできませんでした",
     "qoqhwh": "アジア圏パフォーマーではない (country=, hair=hairColorOther)",
     "ms_miko": "有効な公開画像が取得・アップロードできませんでした",
-    "huanhuan78": "有効な公開画像が取得・アップロードできませんでした"
+    "huanhuan78": "有効な公開画像が取得・アップロードできませんでした",
+    "Anna_xoxo_xxxxxxx": "ユーザー名に安全フィルタ該当語句を含むため除外"
   },
   "posted_articles": [
     {
@@ -1311,6 +1318,23 @@
         "aizawa-ann"
       ],
       "posted_at": "2026-12-30T18:45:50"
+    },
+    {
+      "mode": "asian",
+      "division": "asian",
+      "vol": 44,
+      "title": "【アジア美女図鑑 Vol.44】世界のライブ配信で話題の日・中・韓美女6選まとめ｜プロフィール＆アーカイブ徹底照合",
+      "url": "https://bijozukan.doorblog.jp/archives/18600922.html",
+      "count": 6,
+      "usernames": [
+        "devi_tan",
+        "nana8133",
+        "hiyo0001",
+        "1999-4-1",
+        "gougou13",
+        "MOMO_445"
+      ],
+      "posted_at": "2026-12-31T17:47:51"
     }
   ],
   "current_top_vol": 13,
