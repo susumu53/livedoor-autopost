@@ -1,5 +1,5 @@
 {
-  "current_vol": 30,
+  "current_vol": 31,
   "posted_history": [
     {
       "vol": 1,
@@ -145,6 +145,44 @@
       "vol": 29,
       "posted_at": "2026-11-02T20:05:54.699081",
       "url": "https://bijozukan.doorblog.jp/archives/17795400.html"
+    },
+    {
+      "vol": 30,
+      "posted_at": "2027-01-01T18:01:53.983973",
+      "url": "https://bijozukan.doorblog.jp/archives/18610619.html",
+      "count": 30
     }
+  ],
+  "archived_urls": [
+    "https://bijozukan.doorblog.jp/archives/18610567.html",
+    "https://bijozukan.doorblog.jp/archives/18600917.html",
+    "https://bijozukan.doorblog.jp/archives/18583357.html",
+    "https://bijozukan.doorblog.jp/archives/18573583.html",
+    "https://bijozukan.doorblog.jp/archives/18565078.html",
+    "https://bijozukan.doorblog.jp/archives/18554301.html",
+    "https://bijozukan.doorblog.jp/archives/18542596.html",
+    "https://bijozukan.doorblog.jp/archives/18531401.html",
+    "https://bijozukan.doorblog.jp/archives/18521717.html",
+    "https://bijozukan.doorblog.jp/archives/18510728.html",
+    "https://bijozukan.doorblog.jp/archives/18490381.html",
+    "https://bijozukan.doorblog.jp/archives/18478987.html",
+    "https://bijozukan.doorblog.jp/archives/18468985.html",
+    "https://bijozukan.doorblog.jp/archives/18457337.html",
+    "https://bijozukan.doorblog.jp/archives/18442434.html",
+    "https://bijozukan.doorblog.jp/archives/18430118.html",
+    "https://bijozukan.doorblog.jp/archives/18421877.html",
+    "https://bijozukan.doorblog.jp/archives/18410223.html",
+    "https://bijozukan.doorblog.jp/archives/18389784.html",
+    "https://bijozukan.doorblog.jp/archives/18379111.html",
+    "https://bijozukan.doorblog.jp/archives/18364364.html",
+    "https://bijozukan.doorblog.jp/archives/18352978.html",
+    "https://bijozukan.doorblog.jp/archives/18337835.html",
+    "https://bijozukan.doorblog.jp/archives/18317468.html",
+    "https://bijozukan.doorblog.jp/archives/18297589.html",
+    "https://bijozukan.doorblog.jp/archives/18281115.html",
+    "https://bijozukan.doorblog.jp/archives/18228826.html",
+    "https://bijozukan.doorblog.jp/archives/18213107.html",
+    "https://bijozukan.doorblog.jp/archives/18192057.html",
+    "https://bijozukan.doorblog.jp/archives/18174743.html"
   ]
 }
